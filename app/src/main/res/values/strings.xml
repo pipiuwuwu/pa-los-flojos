@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">AutoPulso</string>
+    <string name="accessibility_service_description">Permite a AutoPulso simular toques y pulsaciones humanizadas en la pantalla mientras juegas en segundo plano.</string>
+    <string name="notification_channel_name">Controlador flotante de AutoPulso</string>
+    <string name="notification_title">AutoPulso activo en segundo plano</string>
+    <string name="notification_text_idle">Panel flotante listo. Toca Play para iniciar.</string>
+</resources>

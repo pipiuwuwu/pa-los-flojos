@@ -1,0 +1,6 @@
+{
+  "name": "AutoPulso",
+  "description": "Asistente flotante en segundo plano con pulsaciones humanizadas y seguimiento visual para mecánicas de pesca móvil.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
