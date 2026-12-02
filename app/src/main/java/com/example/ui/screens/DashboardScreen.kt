@@ -65,6 +65,7 @@ fun DashboardScreen(
     telemetry: MacroTelemetry,
     permissions: PermissionSnapshot,
     onOpenAccessibilitySettings: () -> Unit,
+    onOpenAppInfoSettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onRequestNotifications: () -> Unit,
     onRequestVisionCapture: () -> Unit,
@@ -124,12 +125,25 @@ fun DashboardScreen(
                     PermissionRow(
                         icon = Icons.Default.AccessibilityNew,
                         title = "Accesibilidad (Toques externos)",
-                        subtitle = "Permite pulsar la pantalla como un dedo humano",
+                        subtitle = if (permissions.accessibilityEnabled) "Permite pulsar la pantalla como un dedo humano"
+                        else "Si sale restringido: abre Info App → ⋮ → Permitir configuración restringida",
                         granted = permissions.accessibilityEnabled,
                         actionLabel = if (permissions.accessibilityEnabled) "Activo" else "Activar",
                         testTag = "perm_accessibility_button",
                         onClick = onOpenAccessibilitySettings
                     )
+                    if (!permissions.accessibilityEnabled) {
+                        OutlinedButton(
+                            onClick = onOpenAppInfoSettings,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("perm_unlock_restricted_button"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Desbloquear configuración restringida (Info de la App)")
+                        }
+                    }
                     PermissionRow(
                         icon = Icons.Default.Layers,
                         title = "Mostrar sobre otras apps",

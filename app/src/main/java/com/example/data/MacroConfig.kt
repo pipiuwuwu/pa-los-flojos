@@ -92,16 +92,16 @@ data class MacroConfig(
     val shakePoint3: NormalizedPoint = NormalizedPoint(0.65f, 0.60f),
     val reelTapPoint: NormalizedPoint = NormalizedPoint(0.76f, 0.56f),
     val fishBarRoi: NormalizedRect = NormalizedRect(
-        left = 0.26f,
+        left = 0.25f,
         top = 0.78f,
-        right = 0.74f,
-        bottom = 0.90f
+        right = 0.75f,
+        bottom = 0.865f
     ),
     val castButtonRoi: NormalizedRect = NormalizedRect(
         left = 0.72f,
-        top = 0.50f,
-        right = 0.96f,
-        bottom = 0.85f
+        top = 0.52f,
+        right = 0.92f,
+        bottom = 0.83f
     ),
     // Timing parameters (milliseconds)
     val castHoldMs: Int = 680,

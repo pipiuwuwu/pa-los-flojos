@@ -14,7 +14,6 @@ import android.os.HandlerThread
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.util.concurrent.atomic.AtomicReference
 
 object MediaProjectionTokenStore {
     private val _hasPermission = MutableStateFlow(false)
@@ -49,7 +48,10 @@ class ScreenVisionManager(private val context: Context) {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var handlerThread: HandlerThread? = null
-    private val latestBitmap = AtomicReference<Bitmap?>(null)
+
+    private val frameLock = Any()
+    private var latestBitmap: Bitmap? = null
+    private var stagingBitmap: Bitmap? = null
 
     private var captureWidth = 0
     private var captureHeight = 0
@@ -71,7 +73,7 @@ class ScreenVisionManager(private val context: Context) {
             return false
         } ?: return false
 
-        // Downscale by 2x for fast <12ms frame analysis
+        // Downscale by 2x for fast <10ms frame analysis
         captureWidth = (screenWidth / 2).coerceAtLeast(320)
         captureHeight = (screenHeight / 2).coerceAtLeast(240)
 
@@ -94,19 +96,28 @@ class ScreenVisionManager(private val context: Context) {
                 val rowPadding = rowStride - pixelStride * captureWidth
                 val paddedWidth = captureWidth + rowPadding / pixelStride
 
-                val paddedBitmap = Bitmap.createBitmap(paddedWidth, captureHeight, Bitmap.Config.ARGB_8888)
-                paddedBitmap.copyPixelsFromBuffer(buffer)
-
-                val cropped = if (paddedWidth != captureWidth) {
-                    Bitmap.createBitmap(paddedBitmap, 0, 0, captureWidth, captureHeight).also {
-                        paddedBitmap.recycle()
+                val padded = stagingBitmap?.takeIf { !it.isRecycled && it.width == paddedWidth && it.height == captureHeight }
+                    ?: Bitmap.createBitmap(paddedWidth, captureHeight, Bitmap.Config.ARGB_8888).also {
+                        stagingBitmap?.recycle()
+                        stagingBitmap = it
                     }
+                padded.copyPixelsFromBuffer(buffer)
+
+                val frame = if (paddedWidth != captureWidth) {
+                    Bitmap.createBitmap(padded, 0, 0, captureWidth, captureHeight)
                 } else {
-                    paddedBitmap
+                    padded.copy(Bitmap.Config.ARGB_8888, false)
                 }
-                latestBitmap.getAndSet(cropped)?.recycle()
+
+                synchronized(frameLock) {
+                    val prev = latestBitmap
+                    latestBitmap = frame
+                    if (prev != null && prev !== padded && !prev.isRecycled) {
+                        prev.recycle()
+                    }
+                }
             } catch (_: Throwable) {
-                // Ignore transient frame read errors during rotation
+                // Ignore transient frame read errors during orientation changes
             } finally {
                 image.close()
             }
@@ -137,15 +148,22 @@ class ScreenVisionManager(private val context: Context) {
         return true
     }
 
-    fun acquireLatestBitmapCopy(): Bitmap? {
-        val current = latestBitmap.get() ?: return null
-        if (current.isRecycled) return null
-        return try {
-            current.copy(Bitmap.Config.ARGB_8888, false)
-        } catch (_: Throwable) {
-            null
+    /**
+     * Zero-copy synchronized frame read so tracking runs smoothly with minimal GC churn.
+     */
+    inline fun <T> withLatestFrame(block: (Bitmap) -> T): T? {
+        synchronized(frameLockRef()) {
+            val bmp = latestBitmapRef() ?: return null
+            if (bmp.isRecycled) return null
+            return block(bmp)
         }
     }
+
+    @PublishedApi
+    internal fun frameLockRef(): Any = frameLock
+
+    @PublishedApi
+    internal fun latestBitmapRef(): Bitmap? = latestBitmap
 
     fun stop() {
         runCatching { virtualDisplay?.release() }
@@ -156,6 +174,11 @@ class ScreenVisionManager(private val context: Context) {
         mediaProjection = null
         runCatching { handlerThread?.quitSafely() }
         handlerThread = null
-        latestBitmap.getAndSet(null)?.recycle()
+        synchronized(frameLock) {
+            latestBitmap?.recycle()
+            latestBitmap = null
+            stagingBitmap?.recycle()
+            stagingBitmap = null
+        }
     }
 }

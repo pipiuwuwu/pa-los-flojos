@@ -9,6 +9,7 @@ import com.example.engine.HumanTouchGenerator
 import com.example.engine.ReelDecision
 import com.example.engine.VisionFishAnalyzer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -56,17 +57,17 @@ class MacroEngineTest {
     }
 
     @Test
-    fun `vision analyzer detects reeling bar and golden fish position`() {
+    fun `vision analyzer detects Nightblade crimson bar and golden fish`() {
         val bmp = createFilledBitmap(400, 200, Color.rgb(20, 40, 80))
 
-        // Dark crimson track in ROI (x: 100..300, y: 154..176)
-        fillRect(bmp, 100, 154, 300, 176, Color.rgb(65, 18, 24))
+        // Nightblade dark crimson track in ROI (x: 100..300, y: 156..172)
+        fillRect(bmp, 100, 156, 300, 172, Color.rgb(65, 18, 24))
         // White Nate's Blade control bar on the left-center (x: 130..180)
-        fillRect(bmp, 130, 156, 180, 174, Color.rgb(245, 245, 245))
+        fillRect(bmp, 130, 157, 180, 171, Color.rgb(245, 245, 245))
         // Golden fish icon on the right side (x: 245..265)
-        fillRect(bmp, 245, 158, 265, 172, Color.rgb(255, 185, 20))
+        fillRect(bmp, 245, 158, 265, 170, Color.rgb(255, 185, 20))
 
-        val roi = NormalizedRect(0.25f, 0.75f, 0.75f, 0.90f)
+        val roi = NormalizedRect(0.25f, 0.78f, 0.75f, 0.865f)
         val result = VisionFishAnalyzer.analyzeFrame(bmp, roi, scanForShake = false, scanForCast = false)
         bmp.recycle()
 
@@ -81,9 +82,53 @@ class MacroEngineTest {
             prevFishXNorm = result.fishXNorm,
             baseOnMs = 44,
             baseOffMs = 44,
-            deadzone = 0.045f
+            deadzone = 0.042f
         )
         assertTrue(decision is ReelDecision.HoldRight)
+    }
+
+    @Test
+    fun `vision analyzer detects Aurora Rod frosted gray bar and narrow paddle`() {
+        val bmp = createFilledBitmap(400, 200, Color.rgb(22, 32, 74))
+
+        // Aurora Rod translucent gray track (x: 100..300, y: 156..172)
+        fillRect(bmp, 100, 156, 300, 172, Color.rgb(122, 128, 138))
+        // Narrow white Aurora control bar on right side (x: 235..260)
+        fillRect(bmp, 235, 157, 260, 171, Color.rgb(250, 250, 250))
+        // Golden fish on the left side (x: 140..158)
+        fillRect(bmp, 140, 158, 158, 170, Color.rgb(255, 175, 25))
+
+        val roi = NormalizedRect(0.25f, 0.78f, 0.75f, 0.865f)
+        val result = VisionFishAnalyzer.analyzeFrame(bmp, roi, scanForShake = false, scanForCast = false)
+        bmp.recycle()
+
+        assertTrue("Aurora Rod gray bar should be detected", result.barDetected)
+        assertTrue(result.fishDetected)
+        assertTrue("Expected fish to the left of bar", result.fishXNorm < result.barCenterNorm)
+
+        val decision = VisionFishAnalyzer.decideReelAction(
+            fishXNorm = result.fishXNorm,
+            barCenterNorm = result.barCenterNorm,
+            barWidthNorm = result.barWidthNorm,
+            prevFishXNorm = result.fishXNorm,
+            baseOnMs = 44,
+            baseOffMs = 44,
+            deadzone = 0.042f
+        )
+        assertTrue(decision is ReelDecision.ReleaseLeft)
+    }
+
+    @Test
+    fun `vision analyzer ignores empty water or thin text without solid bar`() {
+        val bmp = createFilledBitmap(400, 200, Color.rgb(18, 42, 92))
+        // Thin 2px white text-like line ("Toca para Abrir")
+        fillRect(bmp, 160, 162, 240, 164, Color.WHITE)
+
+        val roi = NormalizedRect(0.25f, 0.78f, 0.75f, 0.865f)
+        val result = VisionFishAnalyzer.analyzeFrame(bmp, roi, scanForShake = false, scanForCast = false)
+        bmp.recycle()
+
+        assertFalse("Thin hint text should not trigger barDetected", result.barDetected)
     }
 
     @Test
@@ -98,12 +143,12 @@ class MacroEngineTest {
 
         // Simulated bottom-right Cast button with white hook glyph
         val castBmp = createFilledBitmap(400, 200, Color.rgb(28, 56, 98))
-        fillRect(castBmp, 316, 124, 356, 164, Color.rgb(20, 24, 30))
-        fillRect(castBmp, 326, 138, 344, 148, Color.WHITE)
+        fillRect(castBmp, 316, 120, 356, 156, Color.rgb(20, 24, 30))
+        fillRect(castBmp, 326, 134, 344, 144, Color.WHITE)
 
         val castPoint = VisionFishAnalyzer.detectCastButton(
             castBmp,
-            NormalizedRect(0.72f, 0.50f, 0.96f, 0.85f)
+            NormalizedRect(0.72f, 0.52f, 0.92f, 0.83f)
         )
         assertNotNull(castPoint)
 
@@ -120,7 +165,7 @@ class MacroEngineTest {
             prevFishXNorm = 0.50f,
             baseOnMs = 44,
             baseOffMs = 44,
-            deadzone = 0.045f
+            deadzone = 0.042f
         )
         assertEquals(ReelDecision.HoverMiddle(44L, 44L), decision)
     }

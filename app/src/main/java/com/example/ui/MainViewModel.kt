@@ -165,4 +165,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         ctx.startActivity(intent)
     }
+
+    fun openAppInfoSettings() {
+        val ctx = getApplication<Application>()
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${ctx.packageName}")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        ctx.startActivity(intent)
+    }
 }

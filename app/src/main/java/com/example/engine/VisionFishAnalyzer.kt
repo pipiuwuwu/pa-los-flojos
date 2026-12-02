@@ -26,30 +26,32 @@ data class VisionFrameResult(
 
 object VisionFishAnalyzer {
 
-    private val fallbackBarRoi = NormalizedRect(0.20f, 0.72f, 0.80f, 0.92f)
+    // Slightly wider fallback band staying strictly above the Roblox hotbar (y <= 0.87)
+    private val fallbackBarRoi = NormalizedRect(0.21f, 0.75f, 0.79f, 0.87f)
 
     /**
-     * Full-frame visual detector:
-     * 1) Detects the Reeling Bar + White Control Bar + Golden Fish inside fishBarRoi (or wider fallback band).
-     * 2) Detects the floating "Sacudir" (Shake) button anywhere in the mid playfield.
-     * 3) Detects the Cast (Lanzar caña) circular button in the bottom-right action zone.
+     * Universal rod-agnostic frame analyzer:
+     * - Detects ANY reeling bar (Nightblade dark crimson track, Aurora Rod frosted gray track, etc.)
+     *   by looking for a contiguous solid white control bar paired with either a golden fish icon
+     *   or flanking track background.
+     * - Detects the "Sacudir" button only when present in the playfield.
+     * - Detects the bottom-right Cast button when idle.
      */
     fun analyzeFrame(
         bitmap: Bitmap,
         roi: NormalizedRect,
-        castRoi: NormalizedRect = NormalizedRect(0.72f, 0.50f, 0.96f, 0.85f),
+        castRoi: NormalizedRect = NormalizedRect(0.72f, 0.52f, 0.92f, 0.83f),
         scanForShake: Boolean = true,
         scanForCast: Boolean = true
     ): VisionFrameResult {
         val w = bitmap.width
         val h = bitmap.height
         if (w < 16 || h < 16) {
-            return VisionFrameResult(false, false, 0.5f, 0.24f, 0.5f, null, null)
+            return VisionFrameResult(false, false, 0.5f, 0.20f, 0.5f, null, null)
         }
 
         var barRes = analyzeBarInRoi(bitmap, roi)
         if (!barRes.barDetected) {
-            // Auto-discover the reeling bar in slightly wider lower-center band if slightly offset
             val wideRes = analyzeBarInRoi(bitmap, fallbackBarRoi)
             if (wideRes.barDetected) {
                 barRes = wideRes
@@ -100,21 +102,25 @@ object VisionFishAnalyzer {
         val pixels = IntArray(roiW * roiH)
         bitmap.getPixels(pixels, 0, roiW, leftPx, topPx, roiW, roiH)
 
-        var darkTrackCols = 0
-        var minWhiteCol = roiW
-        var maxWhiteCol = -1
-        var whiteColsCount = 0
+        var trackCols = 0
+        var bestContiguousRun = 0
+        var currentRun = 0
+        var bestRunStart = -1
+        var bestRunEnd = -1
+        var curRunStart = 0
 
         var fishSumX = 0L
         var fishWeightSum = 0L
+        var fishColCount = 0
 
-        val rowStep = if (roiH > 28) 2 else 1
+        val rowStep = if (roiH > 26) 2 else 1
         val colStep = if (roiW > 220) 2 else 1
         val sampledRows = (roiH + rowStep - 1) / rowStep
 
         for (col in 0 until roiW step colStep) {
-            var colDarkCount = 0
-            var colWhiteCount = 0
+            var colTrackPixels = 0
+            var colWhitePixels = 0
+            var colFishWeight = 0L
 
             for (row in 0 until roiH step rowStep) {
                 val c = pixels[row * roiW + col]
@@ -126,50 +132,76 @@ object VisionFishAnalyzer {
                 val minC = min(r, min(g, b))
                 val spread = maxC - minC
 
-                // Dark crimson / obsidian track background
-                val isDarkTrack = (maxC < 78 && r >= b) || (r in 45..160 && g < 58 && b < 62 && r > g * 1.35f)
-                if (isDarkTrack) {
-                    colDarkCount++
+                // Universal track detector:
+                // 1) Dark crimson/obsidian track (Nightblade, etc.)
+                val isCrimsonOrDarkTrack =
+                    (maxC < 84 && r >= b - 8) ||
+                    (r in 45..165 && g < 62 && b < 66 && r > g * 1.3f)
+                // 2) Frosted gray / neutral translucent track (Aurora Rod, standard rods)
+                val isGrayTrack = spread < 32 && r in 65..175 && g in 65..178 && b in 70..185
+
+                if (isCrimsonOrDarkTrack || isGrayTrack) {
+                    colTrackPixels++
                 }
 
-                // Bright white/pearl control bar (Nate's Blade expanding paddle)
-                if (r > 192 && g > 192 && b > 195 && spread < 48) {
-                    colWhiteCount++
+                // Pure white control bar (present on ALL rods)
+                if (r > 205 && g > 205 && b > 205 && spread < 40) {
+                    colWhitePixels++
                 }
 
-                // Golden / amber / warm orange fish silhouette
-                if (r > 180 && g in 105..228 && b < 120 && (r - b) > 80) {
-                    val weight = ((r - b) + (g / 2)).toLong()
-                    fishSumX += col.toLong() * weight
-                    fishWeightSum += weight
+                // Golden / amber / warm-orange fish icon + glowing fish marker
+                if (r > 175 && g in 95..232 && b < 125 && (r - b) > 72) {
+                    colFishWeight += ((r - b) + (g / 2)).toLong()
                 }
             }
 
-            if (colDarkCount >= max(2, sampledRows / 4)) {
-                darkTrackCols++
+            if (colFishWeight > 0L) {
+                fishSumX += col.toLong() * colFishWeight
+                fishWeightSum += colFishWeight
+                fishColCount++
             }
-            if (colWhiteCount >= max(2, sampledRows / 3)) {
-                whiteColsCount++
-                if (col < minWhiteCol) minWhiteCol = col
-                if (col > maxWhiteCol) maxWhiteCol = col
+
+            if (colTrackPixels >= max(2, sampledRows / 4)) {
+                trackCols++
+            }
+
+            // A real control bar forms a SOLID contiguous vertical block of white (not thin text)
+            val isSolidWhiteCol = colWhitePixels >= max(2, (sampledRows * 4) / 10)
+            if (isSolidWhiteCol) {
+                if (currentRun == 0) {
+                    curRunStart = col
+                }
+                currentRun++
+                if (currentRun > bestContiguousRun) {
+                    bestContiguousRun = currentRun
+                    bestRunStart = curRunStart
+                    bestRunEnd = col
+                }
+            } else {
+                currentRun = 0
             }
         }
 
         val sampledCols = (roiW + colStep - 1) / colStep
-        val barDetected = darkTrackCols >= max(6, sampledCols / 5) && whiteColsCount >= 3
-        val fishDetected = fishWeightSum > 0L
+        val minContiguousCols = max(4, sampledCols / 28)
+        val hasSolidBar = bestContiguousRun >= minContiguousCols
+        val hasFlankingTrack = trackCols >= max(6, sampledCols / 4)
+        val fishDetected = fishColCount >= 2 && fishWeightSum > 0L
 
-        // Midpoint of [minWhiteCol..maxWhiteCol] avoids center skew when golden fish overlaps part of the white bar
-        val barCenterNorm = if (maxWhiteCol >= minWhiteCol && whiteColsCount > 0) {
-            ((minWhiteCol + maxWhiteCol) / 2f / roiW.toFloat()).coerceIn(0.05f, 0.95f)
+        // Reject text-only false positives by requiring BOTH a solid contiguous white bar
+        // AND either the golden fish icon or substantial track flanking
+        val barDetected = hasSolidBar && (fishDetected || hasFlankingTrack)
+
+        val barCenterNorm = if (bestRunEnd >= bestRunStart && bestContiguousRun > 0) {
+            ((bestRunStart + bestRunEnd) / 2f / roiW.toFloat()).coerceIn(0.04f, 0.96f)
         } else {
             0.5f
         }
 
-        val barWidthNorm = if (maxWhiteCol >= minWhiteCol && whiteColsCount > 0) {
-            ((maxWhiteCol - minWhiteCol + colStep).toFloat() / roiW.toFloat()).coerceIn(0.08f, 0.85f)
+        val barWidthNorm = if (bestRunEnd >= bestRunStart && bestContiguousRun > 0) {
+            ((bestRunEnd - bestRunStart + colStep).toFloat() / roiW.toFloat()).coerceIn(0.06f, 0.85f)
         } else {
-            0.24f
+            0.20f
         }
 
         val fishXNorm = if (fishWeightSum > 0L) {
@@ -188,16 +220,16 @@ object VisionFishAnalyzer {
     }
 
     /**
-     * Scans the mid playfield for the circular dark translucent "Sacudir" button
-     * containing a crisp white text cluster.
+     * Scans strictly above the hotbar/hint text (y: 0.18..0.74) for the dark circular
+     * "Sacudir" button with crisp white text inside.
      */
     fun detectShakeButton(bitmap: Bitmap): NormalizedPoint? {
         val w = bitmap.width
         val h = bitmap.height
         val xStart = (w * 0.14f).toInt()
         val xEnd = (w * 0.86f).toInt()
-        val yStart = (h * 0.20f).toInt()
-        val yEnd = (h * 0.78f).toInt()
+        val yStart = (h * 0.18f).toInt()
+        val yEnd = (h * 0.74f).toInt()
 
         val blockW = max(18, w / 20)
         val blockH = max(18, h / 13)
@@ -255,8 +287,7 @@ object VisionFishAnalyzer {
     }
 
     /**
-     * Scans the bottom-right action zone for the circular dark Cast Rod button
-     * with its bright white fishing-hook glyph.
+     * Scans the bottom-right action zone (above Nivel HUD) for the circular Cast Rod button.
      */
     fun detectCastButton(bitmap: Bitmap, castRoi: NormalizedRect): NormalizedPoint? {
         val w = bitmap.width
@@ -322,8 +353,10 @@ object VisionFishAnalyzer {
     }
 
     /**
-     * Translates the error between fishXNorm and barCenterNorm into human-like touch pulses
-     * that move the bar left/right ("hacia aquí y hacia allá") or hover in the middle.
+     * Adaptive PD pulse controller for both narrow (Aurora Rod) and expanding (Nightblade) bars:
+     * - Far right: long continuous hold ("dejándolo pegado") to chase the fish quickly.
+     * - Left: release immediately with a fast 20ms re-poll (no blind sleep!) so it catches the fish fast.
+     * - Centered: quick balanced taps tailored to current bar width.
      */
     fun decideReelAction(
         fishXNorm: Float,
@@ -334,27 +367,36 @@ object VisionFishAnalyzer {
         baseOffMs: Int,
         deadzone: Float
     ): ReelDecision {
-        val fishVelocity = fishXNorm - prevFishXNorm
-        val targetX = (fishXNorm + fishVelocity * 0.45f).coerceIn(0.02f, 0.98f)
+        val fishVelocity = (fishXNorm - prevFishXNorm).coerceIn(-0.18f, 0.18f)
+        val targetX = (fishXNorm + fishVelocity * 0.55f).coerceIn(0.02f, 0.98f)
         val error = targetX - barCenterNorm
-        val effectiveDeadzone = max(deadzone, barWidthNorm * 0.16f)
+
+        val isNarrowBar = barWidthNorm < 0.17f
+        val effectiveDeadzone = if (isNarrowBar) {
+            max(deadzone * 0.70f, barWidthNorm * 0.14f)
+        } else {
+            max(deadzone, barWidthNorm * 0.18f)
+        }
 
         return when {
             error > effectiveDeadzone -> {
-                val strength = ((error - effectiveDeadzone) / 0.25f).coerceIn(0.15f, 1f)
-                val holdMs = (baseOnMs + strength * 145f).toLong().coerceIn(55L, 215L)
-                val pauseMs = (22L + (1f - strength) * 18f).toLong()
+                val strength = ((error - effectiveDeadzone) / 0.28f).coerceIn(0.15f, 1f)
+                // Hold continuously ("dejándolo pegado") proportional to how far right the fish is
+                val holdMs = (baseOnMs + 40 + strength * 210f).toLong().coerceIn(70L, 275L)
+                val pauseMs = if (strength > 0.55f) 8L else 16L
                 ReelDecision.HoldRight(holdMs, pauseMs)
             }
             error < -effectiveDeadzone -> {
-                val strength = ((abs(error) - effectiveDeadzone) / 0.25f).coerceIn(0.15f, 1f)
-                val waitMs = (baseOffMs + strength * 95f).toLong().coerceIn(45L, 175L)
-                ReelDecision.ReleaseLeft(waitMs)
+                // Fast 20ms poll while released so we react immediately without overshooting left
+                ReelDecision.ReleaseLeft(20L)
             }
             else -> {
+                // Centered on the fish: snappier micro-pulses for narrow bars, calm pulses for wide bars
+                val hoverOn = if (isNarrowBar) (baseOnMs - 6).coerceIn(28, 55) else baseOnMs.coerceIn(32, 75)
+                val hoverOff = if (isNarrowBar) (baseOffMs - 6).coerceIn(26, 55) else baseOffMs.coerceIn(30, 75)
                 ReelDecision.HoverMiddle(
-                    onMs = baseOnMs.toLong().coerceIn(28L, 80L),
-                    offMs = baseOffMs.toLong().coerceIn(28L, 80L)
+                    onMs = hoverOn.toLong(),
+                    offMs = hoverOff.toLong()
                 )
             }
         }

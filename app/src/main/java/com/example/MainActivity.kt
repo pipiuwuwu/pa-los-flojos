@@ -227,6 +227,7 @@ fun AutoPulsoApp(
                         telemetry = telemetry,
                         permissions = permissions,
                         onOpenAccessibilitySettings = viewModel::openAccessibilitySettings,
+                        onOpenAppInfoSettings = viewModel::openAppInfoSettings,
                         onOpenOverlaySettings = viewModel::openOverlaySettings,
                         onRequestNotifications = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

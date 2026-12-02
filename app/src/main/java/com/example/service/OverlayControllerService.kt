@@ -612,20 +612,19 @@ class OverlayControllerService : Service() {
 
         while (_telemetry.value.isRunning && visionManager.isRunning) {
             val cfg = currentConfig
-            val bmp = visionManager.acquireLatestBitmapCopy()
-            if (bmp == null) {
-                delay(30L)
+            val res = visionManager.withLatestFrame { bmp ->
+                VisionFishAnalyzer.analyzeFrame(
+                    bitmap = bmp,
+                    roi = cfg.fishBarRoi,
+                    castRoi = cfg.castButtonRoi,
+                    scanForShake = !inReelingSession,
+                    scanForCast = !inReelingSession
+                )
+            }
+            if (res == null) {
+                delay(24L)
                 continue
             }
-
-            val res = VisionFishAnalyzer.analyzeFrame(
-                bitmap = bmp,
-                roi = cfg.fishBarRoi,
-                castRoi = cfg.castButtonRoi,
-                scanForShake = !inReelingSession,
-                scanForCast = !inReelingSession
-            )
-            bmp.recycle()
 
             // PRIORITY 1: Reeling Bar + Fish detected -> steer left / middle / right
             if (res.barDetected) {
@@ -808,10 +807,10 @@ class OverlayControllerService : Service() {
 
             var targetNorm = shakePoints[i % shakePoints.size]
             if (visionManager.isRunning) {
-                val bmp = visionManager.acquireLatestBitmapCopy()
-                if (bmp != null) {
-                    val res = VisionFishAnalyzer.analyzeFrame(bmp, cfg.fishBarRoi, cfg.castButtonRoi, scanForShake = true, scanForCast = false)
-                    bmp.recycle()
+                val res = visionManager.withLatestFrame { bmp ->
+                    VisionFishAnalyzer.analyzeFrame(bmp, cfg.fishBarRoi, cfg.castButtonRoi, scanForShake = true, scanForCast = false)
+                }
+                if (res != null) {
                     if (res.barDetected) {
                         _telemetry.update {
                             it.copy(
@@ -856,11 +855,10 @@ class OverlayControllerService : Service() {
             }
 
             if (visionManager.isRunning) {
-                val bmp = visionManager.acquireLatestBitmapCopy()
-                if (bmp != null) {
-                    val res = VisionFishAnalyzer.analyzeFrame(bmp, cfg.fishBarRoi, cfg.castButtonRoi, scanForShake = false, scanForCast = false)
-                    bmp.recycle()
-
+                val res = visionManager.withLatestFrame { bmp ->
+                    VisionFishAnalyzer.analyzeFrame(bmp, cfg.fishBarRoi, cfg.castButtonRoi, scanForShake = false, scanForCast = false)
+                }
+                if (res != null) {
                     if (res.barDetected) {
                         sawBarOnce = true
                         missingBarFrames = 0
